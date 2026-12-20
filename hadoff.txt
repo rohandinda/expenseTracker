@@ -1,0 +1,167 @@
+HADOFF.TXT — DevOps / AWS Interview Preparation Note
+=====================================================
+Owner: Rohan
+Project: Expense Tracker (MERN + JWT + Amazon DocumentDB)
+Created: 2026-12-20
+Purpose: Single living note for AWS deployment learning + interview prep.
+Rule: No action without explicit approval. Update this file only after approval.
+
+1. PROJECT SNAPSHOT
+-------------------
+- Frontend: React 19 (CRA), axios, AuthContext, localStorage JWT, port 3000 local.
+- Backend: Node 22 + Express 5, Mongoose 9, JWT auth, bcryptjs, port 5000 local.
+- Current local DB: MongoDB via backend/.env MONGODB_URI.
+- Target DB: Amazon DocumentDB (MongoDB-compatible, AWS-managed, VPC-only).
+- APIs: /api/auth (register, login, profile), /api/expenses (CRUD, user-scoped),
+  /api/health.
+- Known pre-deploy fixes:
+  * authMiddleware imports "../models/User" but file is models/user.js (case bug on Linux).
+  * Category enum mismatch: backend allows Food/Transport/Utilities/Entertainment/Other;
+    frontend offers Bills/Shopping/Healthcare -> 400s.
+  * Remove /api/debug/expenses (unauthenticated data leak).
+  * Remove hardcoded JWT fallback secrets; move secrets to AWS Secrets Manager.
+  * DocumentDB needs TLS and retryWrites=false in the connection string.
+  * Mongoose 9 compatibility with DocumentDB must be tested early.
+
+2. YOUR BACKGROUND (so we build on it, not repeat it)
+-----------------------------------------------------
+- Previous project: EC2 created, Jenkins installed on it, CI pipelines run,
+  a main CD pipeline deployed the app, project went live on Kubernetes.
+- Therefore: comfortable with EC2, Jenkins, CI/CD concepts, Kubernetes basics.
+- New focus for this project: AWS-native managed services, VPC networking,
+  IAM, secrets, containers/ECS Fargate, observability, and cost control.
+
+3. TARGET PRODUCTION ARCHITECTURE (PROPOSED — pending your approval)
+-------------------------------------------------------------------
+  Internet
+     |
+  Route 53 (DNS) + ACM (TLS cert)
+     |
+  CloudFront (CDN) ---> S3 (React static build)
+     |
+     +-- /api/* --> Application Load Balancer (public subnets)
+                        |
+                    ECS Fargate (Node/Express container, private subnets)
+                        |
+                    Amazon DocumentDB (private subnets, replica set)
+                        |
+                    KMS encryption + automated backups
+
+  Access / ops:
+  - Bastion EC2 in a public subnet + MobaXterm SSH tunnel for manual DB access.
+  - No SSH into production app servers (Fargate has no SSH by design).
+  - Secrets: AWS Secrets Manager / SSM Parameter Store (no .env in repo/image).
+  - CI/CD: GitHub Actions -> build -> Docker image -> ECR -> ECS deploy.
+  - Observability: CloudWatch Logs + metrics + alarms + dashboard.
+  - Security: IAM least-privilege roles, security groups, NACLs, TLS everywhere.
+  - IaC (later): Terraform / AWS CDK.
+
+  Cost warning:
+  - DocumentDB has NO free tier. Billed by instance hour + storage + I/O.
+  - AWS free-trial $100 credit does not automatically cover everything; set a
+    billing budget/alarm before creating paid resources.
+
+  Why this architecture:
+  - Static assets cached at edge; API scales independently.
+  - Managed services teach real cloud primitives (DNS, TLS, CDN, LB, IAM, VPC).
+  - Containers make environments reproducible and CI/CD straightforward.
+  - VPC-only DB + bastion teaches production network isolation.
+
+4. LEARNING ROADMAP (step-by-step; ask before each)
+---------------------------------------------------
+[ ] 0. Approve architecture + create/maintain this note
+[ ] 1. AWS account hardening: MFA, root lock, IAM admin user, billing budget/alarm
+[ ] 2. Install/configure AWS CLI; verify identity
+[ ] 3. VPC + subnets + security groups + bastion EC2 (MobaXterm SSH practice)
+[ ] 4. Fix app issues + add Dockerfile/.dockerignore + healthcheck
+[ ] 5. DocumentDB: cluster, user, TLS, retryWrites=false, Mongoose compatibility test
+[ ] 6. Move secrets to Secrets Manager
+[ ] 7. Frontend: npm build -> S3 -> CloudFront -> ACM/Route 53
+[ ] 8. Backend: ECR + ECS Fargate + ALB + target group + secrets injection
+[ ] 9. IAM least-privilege review + security group audit
+[ ] 10. GitHub Actions CI/CD pipeline
+[ ] 11. CloudWatch logs, metrics, alarms, dashboard
+[ ] 12. Optional advanced: autoscaling, WAF, blue/green, CDK/Terraform
+
+5. CONCEPTS TO MASTER (interview prompts)
+-----------------------------------------
+- DNS vs CDN vs Load Balancer: when to use each?
+- TLS termination at CloudFront vs ALB vs DocumentDB?
+- ECS Fargate vs EC2 vs Elastic Beanstalk vs EKS: tradeoffs? (relate to your K8s project)
+- IAM roles vs users; least privilege; task execution role vs task role.
+- Secrets Manager vs SSM Parameter Store vs env vars vs Jenkins credentials.
+- Security groups vs NACLs; stateless vs stateful.
+- VPC design: public/private subnets, NAT, bastion host, VPC endpoints.
+- DocumentDB vs MongoDB Atlas vs self-hosted MongoDB: compatibility, cost, ops.
+- Why retryWrites=false and TLS are mandatory for DocumentDB.
+- Container image layers, ECR, immutable tags.
+- CI/CD: build once, promote the same artifact; Jenkins vs GitHub Actions.
+- Observability: logs vs metrics vs traces; SLOs and alarms.
+- Cost control: budgets, tags, right-sizing, free-trial credit limits.
+
+6. INTERVIEW QUESTION BANK (answer as we go)
+--------------------------------------------
+Q1. Walk me through what happens when a user opens your app URL.
+Q2. How is the JWT stored and validated? Why localStorage? Risks?
+Q3. How would you rotate JWT_SECRET without downtime?
+Q4. Why put React on S3+CloudFront instead of serving it from Express?
+Q5. What happens if the ECS task crashes at 2 AM?
+Q6. How do you deploy a new version with zero downtime?
+Q7. How do you prevent secrets from leaking into Git or Docker images?
+Q8. Difference between horizontal and vertical scaling; which applies here?
+Q9. How do you debug a 502 from the ALB?
+Q10. What would you change for 100k users?
+Q11. Why is DocumentDB VPC-only, and how do you connect to it from your laptop?
+Q12. What breaks if you leave retryWrites=true with DocumentDB?
+Q13. How did your previous Jenkins/Kubernetes project compare to this ECS Fargate setup?
+
+7. AWS <-> AZURE COMPARISON (interview mapping)
+-----------------------------------------------
+AWS resource (our project)         | Azure equivalent you know
+-----------------------------------|--------------------------
+VPC                                | Virtual Network (VNet)
+Public/private subnets             | Subnets (public/private decided by route table + NSG)
+Internet Gateway                   | Public IP + default route (no explicit IGW in Azure)
+NAT Gateway                        | Azure NAT Gateway
+Route tables                       | User-Defined Routes (UDR)
+Security groups                    | Network Security Group (NSG) - stateful, allow+deny
+NACLs                              | No direct equivalent (NSG covers most; Azure Firewall extra)
+EC2 bastion                        | Azure Bastion (managed) or jumpbox VM
+Jenkins on EC2                     | Self-hosted Azure DevOps agent on a VM / Azure Pipelines
+IAM roles / instance profile       | Managed Identities + Azure RBAC
+ECR                                | Azure Container Registry (ACR)
+ECS cluster/task definition/service| Container Apps or AKS Deployments + Services
+Fargate                            | Container Apps / Container Instances (closest); not AKS nodes
+ALB + target group                 | Application Gateway + backend pool + health probes
+ACM certificate                    | Key Vault cert / App Gateway TLS / Front Door managed cert
+Route 53                           | Azure DNS
+S3 bucket                          | Blob Storage (static website)
+CloudFront                         | Azure Front Door / CDN
+DocumentDB                         | Cosmos DB for MongoDB API (both have Mongo compatibility gaps)
+KMS + Secrets Manager              | Azure Key Vault (keys + secrets together)
+CloudWatch Logs/Metrics/Alarms     | Azure Monitor + Log Analytics + Application Insights
+AWS Budget                         | Azure Budgets / Cost Management
+
+Key differences to say out loud:
+- AWS is explicit (IGW + route tables); Azure has implicit internet egress.
+- IAM instance profile ~= Managed Identity on a VM; ECS task role ~= managed identity for a container.
+- AWS SG is stateful allow-only; Azure NSG is stateful allow+deny; AWS NACL is stateless (no exact Azure equivalent).
+- ALB ~= Application Gateway (L7); CloudFront ~= Front Door (global CDN); NLB ~= Azure Load Balancer (L4).
+- Fargate ~= Container Apps (serverless); EKS ~= AKS (your Kubernetes background).
+- DocumentDB requires TLS + retryWrites=false, same caution as Cosmos DB Mongo API.
+- AWS splits secrets (Secrets Manager) and keys (KMS); Azure combines both in Key Vault.
+
+Truthful narration line:
+"I've worked on Azure with VNets, NSGs, AKS, Key Vault, Azure DevOps. In this project I translated those patterns to AWS: VPC->VNet, security groups->NSG, ECR->ACR, ALB->Application Gateway, Secrets Manager->Key Vault, CloudWatch->Azure Monitor. The AWS-specific learnings were IAM instance profiles and DocumentDB retryWrites=false."
+
+8. DECISION LOG
+---------------
+2026-12-20: Proposed target architecture (pending approval) = S3+CloudFront /
+            ECS Fargate+ALB / Amazon DocumentDB / Secrets Manager /
+            GitHub Actions / CloudWatch, with bastion EC2 for DB access.
+2026-12-20: hadoff.txt location = project root.
+2026-12-20: AWS account = free trial with $100 credit; CLI status not yet confirmed.
+2026-12-20: Database = Amazon DocumentDB (paid, no free tier). Budget alarm and
+            Mongoose compatibility test required before creating the cluster.
+2026-12-20: Include a short EC2 + MobaXterm fundamentals lesson before Fargate.
+2026-12-20: User background = prior EC2 + Jenkins CI/CD + Kubernetes deployment.
